@@ -1,9 +1,17 @@
 import { createHash } from 'node:crypto'
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 
 const cache = resolve(process.env.TYPESCRIPT_BENCHMARK_CACHE || '.tmp/cache')
+// LVCE v0.130 and newer skip diagnostics for files ignored by source control, and this
+// checkout ignores .tmp. Generate the opened workspaces outside any Git work tree.
+const fixtures = resolve(process.env.TYPESCRIPT_BENCHMARK_FIXTURES || join(tmpdir(), 'typescript-benchmark-fixtures'))
+const assertOutsideGitWorkTree = (directory: string) => {
+  const result = spawnSync('git', ['-C', directory, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' })
+  if (result.status === 0) throw new Error(`Fixture ${directory} is inside Git work tree ${result.stdout.trim()}; set TYPESCRIPT_BENCHMARK_FIXTURES outside any repository`)
+}
 const commit = '07f806f999227108933c2e30515b26eecc1fda74'
 const sha256 = 'd32031e9e213d59532af3cf32fcb8b357a1cdd10417967b4f5b5ba30436dc0dc'
 const response = await fetch(`https://update.code.visualstudio.com/commit:${commit}/linux-x64/stable`)
@@ -20,9 +28,10 @@ const directory = join(cache, 'VSCode-linux-x64')
 const manifest = JSON.parse(await readFile(join(directory, 'resources/app/package.json'), 'utf8'))
 const ts = JSON.parse(await readFile(join(directory, 'resources/app/extensions/node_modules/typescript/package.json'), 'utf8'))
 // A deterministic large project, with all 5,000 modules reachable from the opened file.
-const workspace = join(cache, 'comparison-fixture-v1')
+const workspace = join(fixtures, 'comparison-fixture-v1')
 await rm(workspace, { recursive: true, force: true })
 await mkdir(workspace, { recursive: true })
+assertOutsideGitWorkTree(workspace)
 const files: Record<string, string> = {
   'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true, noEmit: true, target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler' }, include: ['*.ts'] }),
   'benchmark.ts': 'export const benchmarkError: number = "benchmark-error";\n' + Array.from({ length: 5000 }, (_, i) => `export { value as value${i} } from "./module${i}";\n`).join(''),
@@ -36,9 +45,10 @@ for (const [name, content] of Object.entries(files).sort(([a], [b]) => a.localeC
 const fixtureSha256 = digest.digest('hex')
 if (fixtureSha256 !== 'd50283eee3c612b9e0092818fa1fc1ff56d50b95307e2afc0202615c2e2611cf') throw new Error('Fixture v1 content changed; update its version and digest intentionally')
 const editingFixtureSource = resolve('packages/build/fixtures/threejs')
-const editingWorkspace = join(cache, 'threejs-fixture-v1')
+const editingWorkspace = join(fixtures, 'threejs-fixture-v1')
 await rm(editingWorkspace, { recursive: true, force: true })
 await mkdir(editingWorkspace, { recursive: true })
+assertOutsideGitWorkTree(editingWorkspace)
 await cp(editingFixtureSource, editingWorkspace, { recursive: true })
 const editingFiles = ['benchmark.ts', 'package-lock.json', 'package.json', 'tsconfig.json']
 const editingDigest = createHash('sha256')
